@@ -1,9 +1,6 @@
-// Vercel Serverless Function — replaces the standalone Node.js backend.
-// Deployed automatically alongside the React frontend on Vercel.
-// Accessible at /api/lookup?word=... from the same origin.
-
-const axios = require('axios');
-const cheerio = require('cheerio');
+// Vercel Serverless Function (ESM — compatible with "type":"module" in package.json)
+import axios from 'axios';
+import { load } from 'cheerio';
 
 const BASE_URL = 'https://daf-yomi.com';
 
@@ -17,7 +14,7 @@ const BROWSER_HEADERS = {
   Referer: 'https://daf-yomi.com/',
 };
 
-module.exports = async function handler(req, res) {
+export default async function handler(req, res) {
   const { word, wordId } = req.query;
 
   if (!word && !wordId) {
@@ -29,24 +26,18 @@ module.exports = async function handler(req, res) {
     if (wordId) url += `&wordId=${encodeURIComponent(wordId)}`;
     if (word)   url += `&word=${encodeURIComponent(word)}`;
 
-    const response = await axios.get(url, {
-      headers: BROWSER_HEADERS,
-      timeout: 12000,
-    });
-
+    const response = await axios.get(url, { headers: BROWSER_HEADERS, timeout: 12000 });
     const result = parseDictionaryPage(response.data);
     res.setHeader('Cache-Control', 's-maxage=3600');
     return res.status(200).json(result);
   } catch (err) {
     console.error('Lookup error:', err.message);
-    return res
-      .status(502)
-      .json({ error: 'Failed to fetch from dictionary', details: err.message });
+    return res.status(502).json({ error: 'Failed to fetch from dictionary', details: err.message });
   }
-};
+}
 
 function parseDictionaryPage(html) {
-  const $ = cheerio.load(html);
+  const $ = load(html);
   const translationDiv = $('.translation-result');
 
   if (translationDiv.length === 0) {
@@ -54,12 +45,8 @@ function parseDictionaryPage(html) {
   }
 
   const aramaic = translationDiv.find('.boldtext').first().text().trim();
-
   const spans = translationDiv.find('span');
-  let translation = '';
-  if (spans.length >= 2) {
-    translation = spans.eq(1).text().trim();
-  }
+  const translation = spans.length >= 2 ? spans.eq(1).text().trim() : '';
 
   const adjacent = [];
   $('.adjacent-word-link').each((i, el) => {
@@ -71,10 +58,8 @@ function parseDictionaryPage(html) {
     });
   });
 
-  const prevHref =
-    $('#ContentPlaceHolderMain_lnkbtn_wordTranslation_previous').attr('href') || '';
-  const nextHref =
-    $('#ContentPlaceHolderMain_lnkbtn_wordTranslation_next').attr('href') || '';
+  const prevHref = $('#ContentPlaceHolderMain_lnkbtn_wordTranslation_previous').attr('href') || '';
+  const nextHref = $('#ContentPlaceHolderMain_lnkbtn_wordTranslation_next').attr('href') || '';
 
   return {
     found: true,

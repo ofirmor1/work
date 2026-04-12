@@ -48,13 +48,17 @@ export default function App() {
       await worker.terminate()
       workerRef.current = null
 
-      // Extract Hebrew/Aramaic tokens, deduplicate
+      // Extract Hebrew/Aramaic tokens, filter noise, deduplicate
       const raw = data.text || ''
       const words = [...new Set(
         raw
-          .split(/[\s,،.;:!?()\[\]{}"'״׳\n\r\-–—/\\|]+/)
+          .split(/[\s,،.;:!?()\[\]{}"'״׳\n\r\-–—/\\|0-9]+/)
           .map(w => w.replace(/[^\u05B0-\u05EA]+/g, '').trim())
-          .filter(w => w.length >= 2)
+          .filter(w =>
+            w.length >= 2 &&   // לא קצר מדי
+            w.length <= 12 &&  // לא ארוך מדי — רעש OCR
+            /[\u05D0-\u05EA]/.test(w)  // חייב לכלול אות עברית
+          )
       )]
 
       setOcrWords(words)
