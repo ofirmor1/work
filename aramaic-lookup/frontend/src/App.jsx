@@ -5,7 +5,9 @@ import ResultSheet from './components/ResultSheet'
 import ManualSearch from './components/ManualSearch'
 import './App.css'
 
-const API_BASE = import.meta.env.VITE_API_URL || ''
+// In production (Vercel) the API is on the same origin → relative path.
+// In local dev, Vite proxies /api → localhost:3001.
+const API_BASE = ''
 
 async function lookupWord(word, wordId) {
   const params = new URLSearchParams()
