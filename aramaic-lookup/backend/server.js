@@ -1,7 +1,6 @@
 const express = require('express');
 const cors = require('cors');
 const axios = require('axios');
-const cheerio = require('cheerio');
 
 const app = express();
 app.use(cors());
@@ -50,6 +49,31 @@ app.get('/api/lookup', async (req, res) => {
   }
 });
 
+function decodeEntities(text) {
+  return text
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+function stripTags(html) {
+  return decodeEntities(html.replace(/<[^>]*>/g, '')).trim();
+}
+
+function getAttr(tag, name) {
+  const match = tag.match(new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i'));
+  return match ? decodeEntities(match[1] ?? match[2] ?? '') : '';
+}
+
+function hasClass(tag, className) {
+  return getAttr(tag, 'class').split(/\s+/).includes(className);
+}
+
 /**
  * Parse the daf-yomi.com AramicDictionary.aspx HTML response.
  *
@@ -58,52 +82,65 @@ app.get('/api/lookup', async (req, res) => {
  *   .translation-result span (2nd) → Hebrew translation
  *   .adjacent-word-current         → current word title
  *   .adjacent-word-link            → nearby dictionary words
+ *
+ * Parsed with plain string matching (as in frontend/api/lookup.js) instead of
+ * cheerio, so the backend no longer depends on domutils.
  */
 function parseDictionaryPage(html) {
-  const $ = cheerio.load(html);
+  const divMatch = html.match(/<div\b[^>]*class=(?:"[^"]*\btranslation-result\b[^"]*"|'[^']*\btranslation-result\b[^']*')[^>]*>([\s\S]*?)<\/div>/i);
 
-  const translationDiv = $('.translation-result');
-
-  if (translationDiv.length === 0) {
+  if (!divMatch) {
     // Check for "not found" / no result
     return { found: false, aramaic: null, translation: null, adjacent: [] };
   }
 
+  const block = divMatch[1];
+
   // Aramaic headword (vocalized)
-  const aramaic = translationDiv.find('.boldtext').first().text().trim();
+  const boldMatch = block.match(/<[^>]*class=(?:"[^"]*\bboldtext\b[^"]*"|'[^']*\bboldtext\b[^']*')[^>]*>([\s\S]*?)<\/[^>]+>/i);
+  const aramaic = boldMatch ? stripTags(boldMatch[1]) : '';
 
   // Hebrew translation — second <span> inside .translation-result
-  const spans = translationDiv.find('span');
+  const spans = [...block.matchAll(/<span\b[^>]*>([\s\S]*?)<\/span>/gi)].map(m => stripTags(m[1]));
   let translation = '';
   if (spans.length >= 2) {
-    translation = spans.eq(1).text().trim();
+    translation = spans[1];
   } else if (spans.length === 1) {
     // Fallback: maybe the boldtext IS the only span
-    translation = spans.eq(0).text().trim();
+    translation = spans[0];
   }
 
   // Adjacent words for browsing
   const adjacent = [];
-  $('.adjacent-word-link').each((i, el) => {
-    const href = $(el).attr('href') || '';
+  for (const match of html.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const tag = match[0].slice(0, match[0].indexOf('>') + 1);
+    if (!hasClass(tag, 'adjacent-word-link')) continue;
+    const href = getAttr(tag, 'href');
     const wordIdMatch = href.match(/wordId=(\d+)/);
     adjacent.push({
       wordId: wordIdMatch ? wordIdMatch[1] : null,
-      word: $(el).attr('title') || $(el).text().trim(),
+      word: getAttr(tag, 'title') || stripTags(match[1]),
     });
-  });
+    if (adjacent.length >= 20) break;
+  }
 
   // Current word ID from nav arrows
-  const prevHref = $('#ContentPlaceHolderMain_lnkbtn_wordTranslation_previous').attr('href') || '';
-  const nextHref = $('#ContentPlaceHolderMain_lnkbtn_wordTranslation_next').attr('href') || '';
-  const prevId = prevHref.match(/wordId=(\d+)/)?.[1] || null;
-  const nextId = nextHref.match(/wordId=(\d+)/)?.[1] || null;
+  const navId = (id) => {
+    for (const match of html.matchAll(/<a\b[^>]*>/gi)) {
+      if (getAttr(match[0], 'id') === id) {
+        return getAttr(match[0], 'href').match(/wordId=(\d+)/)?.[1] || null;
+      }
+    }
+    return null;
+  };
+  const prevId = navId('ContentPlaceHolderMain_lnkbtn_wordTranslation_previous');
+  const nextId = navId('ContentPlaceHolderMain_lnkbtn_wordTranslation_next');
 
   return {
     found: true,
     aramaic,
     translation,
-    adjacent: adjacent.slice(0, 20),
+    adjacent,
     nav: { prevId, nextId },
   };
 }
